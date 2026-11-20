@@ -13,6 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The test server is on this machine, which links refuse; this opens its port, and only its port.
+fn open(site: &common::Mock) {
+    links::allow_local_port(site.url.rsplit(':').next().unwrap().parse().unwrap());
+}
+
 fn text(body: &str, content_type: &'static str) -> Reply {
     Reply {
         status: 200,
@@ -43,6 +48,7 @@ fn note() -> String {
 
 async fn answer_reading(arguments: impl FnOnce(&str) -> Value, content: Vec<Reply>) -> String {
     let site = serve(content);
+    open(&site);
     let mock = serve(vec![
         call_remember(arguments(&site.url)),
         text_reply("Done."),
@@ -133,6 +139,7 @@ async fn a_link_that_fails_says_why_and_the_others_are_still_read() {
 #[tokio::test]
 async fn a_file_that_is_not_text_is_refused() {
     let site = serve(vec![text("%PDF-1.7", "application/pdf")]);
+    open(&site);
     let err = links::read(&format!("{}/file", site.url), Limits::default())
         .await
         .unwrap_err();
@@ -140,9 +147,9 @@ async fn a_file_that_is_not_text_is_refused() {
 }
 
 #[tokio::test]
-async fn only_https_or_this_machine_is_read() {
+async fn only_http_or_https_is_read() {
     for link in [
-        "http://example.com/content/x",
+        "ftp://example.com/content/x",
         "file:///etc/hosts",
         "not a link",
     ] {
@@ -158,11 +165,13 @@ async fn more_than_the_size_cap_is_refused() {
     let big = "word ".repeat(1_200_000);
     assert!(big.len() > links::MAX_BYTES);
     let site = serve(vec![text(&big, "text/plain")]);
+    open(&site);
     let err = links::read(&format!("{}/big", site.url), Limits::default())
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("larger than 5120 KiB"));
     let small = serve(vec![text(&"x".repeat(2048), "text/plain")]);
+    open(&small);
     let capped = Limits {
         max_bytes: 1024,
         ..Limits::default()
@@ -175,6 +184,7 @@ async fn more_than_the_size_cap_is_refused() {
 #[tokio::test]
 async fn a_link_that_does_not_answer_is_given_up_on() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    links::allow_local_port(listener.local_addr().unwrap().port());
     let url = format!("http://{}/slow", listener.local_addr().unwrap());
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {

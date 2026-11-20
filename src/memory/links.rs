@@ -4,13 +4,18 @@
 //! call, ranked by BM25 against the query, and only the HITS best passages come back, each with the link it is from.
 //! With no query the first passages come back, in the order they are written.
 //!
-//! A link is read over HTTPS, or over plain HTTP on this machine only (a workspace's own server); redirects are held to
-//! the same rule. It is read for at most TIMEOUT and MAX_BYTES, and only text is read (text/*, markdown, JSON); HTML is
+//! Any http or https link the model gives is read, so the address is the model's choice and is held to a rule: no
+//! userinfo, and no host that is or resolves to a loopback, private, link-local, multicast or otherwise non-public
+//! address (IPv4 and IPv6). The rule is applied to the link, to every redirect target (at most REDIRECTS), and, for names,
+//! to the addresses the name resolves to at connect time. It is read for at most TIMEOUT and MAX_BYTES, and only text is read (text/*, markdown, JSON); HTML is
 //! read as its text. PDFs and other binary files are refused with a line that says so.
 
 use anyhow::{anyhow, bail, Result};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{redirect, Url};
 use rusqlite::{params, Connection};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Passages returned, at most.
@@ -49,21 +54,90 @@ pub struct Page {
     pub text: String,
 }
 
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+/// Loopback ports a test server listens on, which tests open with `allow_local_port`; empty in production.
+static LOCAL_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// Test-only switch: lets links to this port on this machine through, so a local test server can be read. Everything
+/// else about the rule (other addresses, redirects to private addresses) still applies.
+#[doc(hidden)]
+pub fn allow_local_port(port: u16) {
+    LOCAL_PORTS.lock().unwrap().push(port);
+}
+
+/// An address the model may reach: not loopback, private, link-local, multicast, unspecified or otherwise internal.
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let o = ip.octets();
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1])))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(v4) => is_public(IpAddr::V4(v4)),
+            None => {
+                let first = ip.segments()[0];
+                !(ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || first & 0xfe00 == 0xfc00
+                    || first & 0xffc0 == 0xfe80)
+            }
+        },
+    }
+}
+
+fn is_local_test_server(url: &Url) -> bool {
+    let local = match url.host() {
+        Some(url::Host::Domain(_)) | None => false,
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
         Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+    };
+    local
+        && url
+            .port_or_known_default()
+            .is_some_and(|port| LOCAL_PORTS.lock().unwrap().contains(&port))
+}
+
+/// The rule for a link: http or https, no userinfo, and a host that is not on this machine's own network. A name is
+/// checked again where it is resolved (see `PublicOnly`).
+pub fn allowed(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name != "localhost" && !name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)) || is_local_test_server(url),
+        Some(url::Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)) || is_local_test_server(url),
         None => false,
     }
 }
 
-/// HTTPS anywhere; plain HTTP only on this machine.
-pub fn allowed(url: &Url) -> bool {
-    match url.scheme() {
-        "https" => url.host().is_some(),
-        "http" => is_loopback(url),
-        _ => false,
+/// Resolves names, and keeps only the public addresses they give; a name with none is refused. This holds at the moment
+/// of connecting, for the link and for every redirect.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public: Vec<SocketAddr> = found.filter(|a| is_public(a.ip())).collect();
+            if public.is_empty() {
+                return Err("that name is not a public address".into());
+            }
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
     }
 }
 
@@ -82,11 +156,12 @@ fn client(limits: Limits) -> Result<reqwest::Client> {
         } else if allowed(attempt.url()) {
             attempt.follow()
         } else {
-            attempt.error("a redirect left HTTPS")
+            attempt.error("a redirect went somewhere that cannot be read")
         }
     });
     Ok(reqwest::Client::builder()
         .redirect(policy)
+        .dns_resolver(Arc::new(PublicOnly))
         .timeout(limits.timeout)
         .connect_timeout(limits.timeout)
         .build()?)
@@ -205,7 +280,7 @@ pub fn html_text(html: &str) -> String {
 pub async fn read(raw: &str, limits: Limits) -> Result<Page> {
     let url = Url::parse(raw.trim()).map_err(|_| anyhow!("that is not a link"))?;
     if !allowed(&url) {
-        bail!("only https links can be read");
+        bail!("only public http or https links can be read");
     }
     let shown_url = shown(&url);
     let mut response = client(limits)?
@@ -433,14 +508,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_https_or_this_machine() {
+    fn only_public_http_or_https() {
         let ok = |u: &str| allowed(&Url::parse(u).unwrap());
         assert!(ok("https://worklyn.me/content/x"));
-        assert!(ok("http://127.0.0.1:8080/x"));
-        assert!(ok("http://localhost/x"));
-        assert!(ok("http://[::1]/x"));
-        assert!(!ok("http://worklyn.me/x"));
+        assert!(ok("http://worklyn.me/x"));
+        assert!(ok("http://93.184.216.34/x"));
+        assert!(!ok("http://127.0.0.1:8080/x"));
+        assert!(!ok("http://localhost/x"));
+        assert!(!ok("http://[::1]/x"));
         assert!(!ok("http://10.0.0.1/x"));
+        assert!(!ok("http://192.168.1.1/x"));
+        assert!(!ok("http://169.254.169.254/latest"));
+        assert!(!ok("http://224.0.0.1/x"));
+        assert!(!ok("http://[fe80::1]/x"));
+        assert!(!ok("http://[fd00::1]/x"));
+        assert!(!ok("http://[ff02::1]/x"));
+        assert!(!ok("http://[::ffff:10.0.0.1]/x"));
+        assert!(!ok("https://user:pass@worklyn.me/x"));
         assert!(!ok("file:///etc/passwd"));
         assert!(!ok("ftp://example.com/x"));
     }

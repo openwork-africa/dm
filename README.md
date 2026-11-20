@@ -258,8 +258,10 @@ reply's text is printed, as it streams. Errors go to stderr as `dm: ...`, with e
   remember) is written to `notes/<agent>/<person>.md` and reachable only through `remember`.
 - **remember.** SQLite full-text search (FTS5) over the person's transcripts and their "what you know" notes. The index
   is built from the files when dm starts, so it always matches them.
-- **Links.** `remember` with `url` (one link or a list, at most 10) reads each link instead: HTTPS only, or plain HTTP
-  on this machine (localhost, 127.0.0.1, ::1); redirects are held to the same rule (at most 5). Each link may take 20
+- **Links.** `remember` with `url` (one link or a list, at most 10) reads each link instead: any `http` or `https` link
+  the model gives (the signed "Content you have access to" links, or any other), except one with `user:pass@` or one
+  whose host is or resolves to a loopback, private, link-local, multicast or otherwise non-public address (IPv4 and
+  IPv6); redirects are held to the same rule (at most 5). Each link may take 20
   seconds and weigh 5 MiB. Only text is read (`text/*`, markdown, JSON, XML; HTML as its words); PDFs and other
   binary files are refused with a line that says so, as no pure-Rust PDF reader small enough was added. What is read
   is cut into passages of about 600 characters along paragraph and sentence breaks, indexed in a throwaway in-memory
