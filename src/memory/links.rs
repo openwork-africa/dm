@@ -64,13 +64,14 @@ pub fn allow_local_port(port: u16) {
     LOCAL_PORTS.lock().unwrap().push(port);
 }
 
-/// An address the model may reach: not loopback, private, link-local, multicast, unspecified or otherwise internal.
+/// An address the model may reach: public, or loopback (127.0.0.0/8, ::1). Private, link-local (including the cloud
+/// metadata address), shared, multicast, unspecified and unique-local addresses are not.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let o = ip.octets();
-            !(ip.is_loopback()
-                || ip.is_private()
+            ip.is_loopback()
+                || !(ip.is_private()
                 || ip.is_link_local()
                 || ip.is_multicast()
                 || ip.is_unspecified()
@@ -82,8 +83,8 @@ pub fn is_public(ip: IpAddr) -> bool {
             Some(v4) => is_public(IpAddr::V4(v4)),
             None => {
                 let first = ip.segments()[0];
-                !(ip.is_loopback()
-                    || ip.is_unspecified()
+                ip.is_loopback()
+                    || !(ip.is_unspecified()
                     || ip.is_multicast()
                     || first & 0xfe00 == 0xfc00
                     || first & 0xffc0 == 0xfe80)
@@ -104,7 +105,7 @@ fn is_local_test_server(url: &Url) -> bool {
             .is_some_and(|port| LOCAL_PORTS.lock().unwrap().contains(&port))
 }
 
-/// The rule for a link: http or https, no userinfo, and a host that is not on this machine's own network. A name is
+/// The rule for a link: http or https, no userinfo, and a host that is loopback or public (not private, link-local or metadata). A name is
 /// checked again where it is resolved (see `PublicOnly`).
 pub fn allowed(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https")
@@ -115,8 +116,9 @@ pub fn allowed(url: &Url) -> bool {
     }
     match url.host() {
         Some(url::Host::Domain(name)) => {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            name != "localhost" && !name.ends_with(".localhost")
+            // `localhost` and `*.localhost` resolve to loopback, which `PublicOnly` allows; any other name is
+            // checked where it is resolved.
+            !name.is_empty()
         }
         Some(url::Host::Ipv4(ip)) => is_public(IpAddr::V4(ip)) || is_local_test_server(url),
         Some(url::Host::Ipv6(ip)) => is_public(IpAddr::V6(ip)) || is_local_test_server(url),
@@ -124,7 +126,7 @@ pub fn allowed(url: &Url) -> bool {
     }
 }
 
-/// Resolves names, and keeps only the public addresses they give; a name with none is refused. This holds at the moment
+/// Resolves names, and keeps only the loopback and public addresses they give; a name with none is refused. This holds at the moment
 /// of connecting, for the link and for every redirect.
 struct PublicOnly;
 
@@ -513,9 +515,15 @@ mod tests {
         assert!(ok("https://worklyn.me/content/x"));
         assert!(ok("http://worklyn.me/x"));
         assert!(ok("http://93.184.216.34/x"));
-        assert!(!ok("http://127.0.0.1:8080/x"));
-        assert!(!ok("http://localhost/x"));
-        assert!(!ok("http://[::1]/x"));
+        assert!(ok("http://127.0.0.1:8080/x"));
+        assert!(ok("https://127.0.0.1/x"));
+        assert!(ok("http://localhost/x"));
+        assert!(ok("https://app.localhost:3000/x"));
+        assert!(ok("http://[::1]/x"));
+        assert!(!ok("http://0.0.0.0/x"));
+        assert!(!ok("http://[::]/x"));
+        assert!(!ok("http://100.64.0.1/x"));
+        assert!(!ok("http://172.16.0.1/x"));
         assert!(!ok("http://10.0.0.1/x"));
         assert!(!ok("http://192.168.1.1/x"));
         assert!(!ok("http://169.254.169.254/latest"));
