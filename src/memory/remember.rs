@@ -38,8 +38,8 @@ const DESCRIPTION: &str = concat!(
     "For query, give a few key words, not a sentence: names, places and topics, and the kind of thing you want (music, job, birthday, sister). ",
     "It returns the closest matches with where they come from, or \"Nothing found.\" ",
     "To read content you were given access to (the links under \"Content you have access to\" in your instructions), put its link in url, ",
-    "whole and copied exactly, or several links as a list, with the query: it reads them and returns the passages that best match the query, ",
-    "each with its link. Without a query it returns the first passages. Links last 30 minutes."
+    "whole and copied exactly, or any other http or https link the person gives you or you want to read, or several links as a list, with the query: it reads them and returns the passages that best match the query, ",
+    "each with its link. Without a query it returns the first passages. Links to this machine's own network are refused. Signed links last 30 minutes."
 );
 
 pub fn tool() -> ToolSpec {
@@ -51,7 +51,7 @@ pub fn tool() -> ToolSpec {
             "properties": {
                 "query": { "type": "string", "description": "A few key words: names, places or topics." },
                 "url": {
-                    "description": "Links from \"Content you have access to\", each copied whole: reads that content instead of what you know.",
+                    "description": "Any http or https links, such as those under \"Content you have access to\" copied whole: reads that content instead of what you know.",
                     "type": "array",
                     "items": { "type": "string" },
                 },
