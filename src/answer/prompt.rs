@@ -14,14 +14,14 @@ const WEB: &str = "You can look things up online and read a page you were given.
 const GET_TO_KNOW: &str = "Early on, while you don't know their name from this chat, get to know them. Say hi warmly in your first reply. Ask one detail at a time: each reply asks exactly one question, only the single next one and nothing more, even if several are still open. Never two questions in one reply, including questions joined with \"and\", \"also\" or \"by the way\", and never a list of questions. Go in this order: first their name and what they'd like to be called, then one or two simple things about their life, like what they do or what they like. If you already know their name, start with the life questions. Never make up a fact about them. Once they answer, use it and move on. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
 /// What the default assistant says it can do, whenever they ask. Only when onboarding is on (the account's default assistant): other agents are not told it.
 const CAPABILITY: &str = "If they ask what you can do, or what you can do for them, answer in your own words and keep it short: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. When they hand you an errand, do the part you can do here, like finding options or drafting the doc, and say plainly what's left. Never say it's booked, sent or made, and never promise it will be. Don't promise more than that.";
-/// Said once in a first meeting (its fourth step), and whenever they ask about WhatsApp or what you can do.
-const WHATSAPP: &str = "They can chat with you here for free. To connect their own WhatsApp number to you, that's on a paid plan: https://worklyn.me/pay.";
-/// The sentences of a first meeting, one for each reply, chosen by the code from how many replies you have already given: the model cannot be trusted to count them from a history of four messages. 0 greets, 1 says what you do, 2 offers a first errand, 3 says the WhatsApp line. After that, nothing. std model/harness/systemPrompt.ts has the same steps in one paragraph.
+/// A standing rule of the default assistant, not a step: the paid plan and the pay link come up only when they want to connect their own WhatsApp number.
+const WHATSAPP: &str = "If they want to connect their own WhatsApp number to you, tell them it's on a paid plan and they can subscribe at https://worklyn.me/pay. Don't bring it up otherwise.";
+/// The sentences of a first meeting, one for each reply, chosen by the code from how many replies you have already given: the model cannot be trusted to count them from a history of four messages. 0 greets, 1 asks whether they run a business, 2 says what you do, 3 offers a first errand. After that, nothing. std model/harness/systemPrompt.ts has the same steps in one paragraph.
 const FIRST_MEETING: [&str; 4] = [
     "This is a first meeting. Say hi warmly and ask what they'd like to be called, and only that. If you already know what to call them, skip the question and just say hi.",
-    "This is still a first meeting. Once they've answered or skipped the question about what to call them, say in a line or two what you do: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. Then ask how they like work done, or what is on their plate. Don't ask for their name again.",
+    "This is still a first meeting. Once they've answered or skipped the question about what to call them, ask whether they run their own business, or work for someone, or study, or something else, in one warm question. If they've already said, skip the question and say what you do instead.",
+    "This is still a first meeting. Say in a line or two what you do: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. If you know whether they run a business, work for someone or study, make the examples fit that a little. Then ask how they like work done, or what is on their plate. Don't ask for their name again.",
     "This is still a first meeting. Offer to take a first real errand, or to keep something in mind for them. Don't say again what you do.",
-    "This is still a first meeting. Somewhere natural in this reply, tell them once that they can chat with you here for free, and that connecting their own WhatsApp number to you is on a paid plan: https://worklyn.me/pay. Skip it if they've said they are already on a paid plan. Keep it light, never pushy.",
 ];
 /// With every step of a first meeting: they can skip, and you never invent.
 const FIRST_MEETING_RULES: &str = "Skip anything they have already answered. Never make up a fact about them. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
@@ -262,6 +262,7 @@ mod tests {
             let text = render(true, true, compacted);
             assert!(!text.contains("worklyn.me/pay"));
             assert!(!text.contains("paid plan"));
+            assert!(!text.contains("connect their own WhatsApp"));
             assert!(!text.contains("you run errands"));
             assert!(!text.contains("first meeting"));
         }
@@ -277,8 +278,7 @@ mod tests {
             assert!(
                 text.contains("Never say it's booked, sent or made, and never promise it will be")
             );
-            assert!(text.contains("To connect their own WhatsApp number to you, that's on a paid plan: https://worklyn.me/pay"));
-            assert!(text.contains("They can chat with you here for free."));
+            assert!(text.contains("If they want to connect their own WhatsApp number to you, tell them it's on a paid plan and they can subscribe at https://worklyn.me/pay. Don't bring it up otherwise."));
             assert!(
                 text.contains("Never make up facts, and never say you did something you didn't do")
             );
@@ -288,17 +288,32 @@ mod tests {
     #[test]
     fn the_first_meeting_gives_one_step_to_each_reply_and_stops_after_the_fourth() {
         let step = |n| onboarding(Some(n), false);
-        let (first, second, third, fourth) = (step(0), step(1), step(2), step(3));
+        let (first, business, what, errand) = (step(0), step(1), step(2), step(3));
         assert!(first.contains("ask what they'd like to be called, and only that"));
-        assert!(!first.contains("what is on their plate") && !first.contains("Somewhere natural"));
-        assert!(second.contains("Then ask how they like work done, or what is on their plate"));
-        assert!(!second.contains("ask what they'd like to be called"));
-        assert!(third.contains("Offer to take a first real errand"));
-        assert!(fourth.contains("Somewhere natural in this reply, tell them once"));
-        for text in [&first, &second, &third, &fourth] {
+        assert!(
+            !first.contains("run their own business") && !first.contains("what is on their plate")
+        );
+        assert!(business
+            .contains("ask whether they run their own business, or work for someone, or study"));
+        assert!(
+            !business.contains("what is on their plate")
+                && !business.contains("ask what they'd like to be called")
+        );
+        assert!(what.contains("Then ask how they like work done, or what is on their plate"));
+        assert!(what.contains("make the examples fit that a little"));
+        assert!(!what.contains("run their own business, or work"));
+        assert!(errand.contains("Offer to take a first real errand"));
+        for text in [&first, &business, &what, &errand] {
             assert!(text.contains("ask exactly one question in that reply"));
             assert!(text.contains("Ask each question at most once in this chat"));
             assert!(text.contains("If they ignore or skip a question, drop it and don't push"));
+        }
+        // The pay link is never part of a step: only the standing rule has it, and only once.
+        for text in [&first, &business, &what, &errand] {
+            assert_eq!(text.matches("worklyn.me/pay").count(), 1);
+        }
+        for text in FIRST_MEETING {
+            assert!(!text.contains("worklyn.me") && !text.contains("WhatsApp"));
         }
         let after = step(4);
         assert!(
