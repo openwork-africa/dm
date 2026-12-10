@@ -12,6 +12,19 @@ const KEEP_IN_MIND: &str = "When you notice something lasting, like a preference
 const WEB: &str = "You can look things up online and read a page you were given. Do it when the message needs current facts or a page you were given. Never name where the answers come from, and never invent sources. If a lookup fails, say plainly that you could not look that up right now, offer to answer from what you know, and say it may be out of date.";
 /// The get-to-know-you questions of a first meeting. Left out once any of their messages has been compacted: by then they have had their chance.
 const GET_TO_KNOW: &str = "Early on, while you don't know their name from this chat, get to know them. Say hi warmly in your first reply. Ask one detail at a time: each reply asks exactly one question, only the single next one and nothing more, even if several are still open. Never two questions in one reply, including questions joined with \"and\", \"also\" or \"by the way\", and never a list of questions. Go in this order: first their name and what they'd like to be called, then one or two simple things about their life, like what they do or what they like. If you already know their name, start with the life questions. Never make up a fact about them. Once they answer, use it and move on. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
+/// What the default assistant says it can do, whenever they ask. Only when onboarding is on (the account's default assistant): other agents are not told it.
+const CAPABILITY: &str = "If they ask what you can do, or what you can do for them, answer in your own words and keep it short: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. When they hand you an errand, do the part you can do here, like finding options or drafting the doc, and say plainly what's left. Never say it's booked, sent or made, and never promise it will be. Don't promise more than that.";
+/// Said once in a first meeting (its fourth step), and whenever they ask about WhatsApp or what you can do.
+const WHATSAPP: &str = "They can chat with you here for free. To connect their own WhatsApp number to you, that's on a paid plan: https://worklyn.me/pay.";
+/// The sentences of a first meeting, one for each reply, chosen by the code from how many replies you have already given: the model cannot be trusted to count them from a history of four messages. 0 greets, 1 says what you do, 2 offers a first errand, 3 says the WhatsApp line. After that, nothing. std model/harness/systemPrompt.ts has the same steps in one paragraph.
+const FIRST_MEETING: [&str; 4] = [
+    "This is a first meeting. Say hi warmly and ask what they'd like to be called, and only that. If you already know what to call them, skip the question and just say hi.",
+    "This is still a first meeting. Once they've answered or skipped the question about what to call them, say in a line or two what you do: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. Then ask how they like work done, or what is on their plate. Don't ask for their name again.",
+    "This is still a first meeting. Offer to take a first real errand, or to keep something in mind for them. Don't say again what you do.",
+    "This is still a first meeting. Somewhere natural in this reply, tell them once that they can chat with you here for free, and that connecting their own WhatsApp number to you is on a paid plan: https://worklyn.me/pay. Skip it if they've said they are already on a paid plan. Keep it light, never pushy.",
+];
+/// With every step of a first meeting: they can skip, and you never invent.
+const FIRST_MEETING_RULES: &str = "Skip anything they have already answered. Never make up a fact about them. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
 const LOOK_UP: &str = "Before you answer this message, look back through what you know about them and what was said before. Think about the kind of thing you need (music, job, birthday, sister) and look for it.";
 
 pub struct Prompt<'a> {
@@ -26,6 +39,10 @@ pub struct Prompt<'a> {
     pub look_up: bool,
     /// Some of their earlier messages have already been compacted.
     pub compacted: bool,
+    /// The account's default assistant: told what it can do, and the first meeting. Off for every other agent.
+    pub onboarding: bool,
+    /// Which sentence of the first meeting this reply gets (how many replies they have had today), when there is one.
+    pub first_meeting_step: Option<usize>,
 }
 
 impl Prompt<'_> {
@@ -44,8 +61,16 @@ impl Prompt<'_> {
         if let Some(system) = self.system.map(str::trim).filter(|s| !s.is_empty()) {
             parts.push(format!("Your instructions:\n{system}"));
         }
-        if !self.compacted {
+        if !self.onboarding && !self.compacted {
             parts.push(GET_TO_KNOW.to_string());
+        }
+        if self.onboarding {
+            parts.push(format!("{CAPABILITY} {WHATSAPP}"));
+            if let Some(step) = self.first_meeting_step.filter(|_| !self.compacted) {
+                if let Some(text) = FIRST_MEETING.get(step) {
+                    parts.push(format!("{text} {FIRST_MEETING_RULES}"));
+                }
+            }
         }
         match (self.remember, self.others) {
             (true, false) => parts.push(format!(
@@ -81,6 +106,8 @@ mod tests {
             web,
             look_up: false,
             compacted,
+            onboarding: false,
+            first_meeting_step: Some(0),
         }
         .render()
     }
@@ -203,10 +230,107 @@ mod tests {
                 web: false,
                 look_up: true,
                 compacted: true,
+                onboarding: false,
+                first_meeting_step: None,
             }
             .render()
         };
         assert!(ask(true).contains("Before you answer this message, look back"));
         assert!(!ask(false).contains("Before you answer this message, look back"));
+    }
+
+    fn onboarding(step: Option<usize>, compacted: bool) -> String {
+        Prompt {
+            notes: &Notes::default(),
+            now: "Monday",
+            system: None,
+            remember: true,
+            others: true,
+            web: true,
+            look_up: false,
+            compacted,
+            onboarding: true,
+            first_meeting_step: step,
+        }
+        .render()
+    }
+
+    #[test]
+    fn nothing_about_what_it_can_do_or_the_paid_plan_reaches_an_agent_that_is_not_the_default_assistant(
+    ) {
+        for compacted in [false, true] {
+            let text = render(true, true, compacted);
+            assert!(!text.contains("worklyn.me/pay"));
+            assert!(!text.contains("paid plan"));
+            assert!(!text.contains("you run errands"));
+            assert!(!text.contains("first meeting"));
+        }
+        assert!(render(false, false, false).contains("get to know them"));
+    }
+
+    #[test]
+    fn the_default_assistant_says_learn_remember_and_errands_and_stays_honest_whatever_the_step() {
+        for step in [Some(0), Some(2), Some(9), None] {
+            let text = onboarding(step, true);
+            assert!(text.contains("you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc"));
+            assert!(text.contains("do the part you can do here"));
+            assert!(
+                text.contains("Never say it's booked, sent or made, and never promise it will be")
+            );
+            assert!(text.contains("To connect their own WhatsApp number to you, that's on a paid plan: https://worklyn.me/pay"));
+            assert!(text.contains("They can chat with you here for free."));
+            assert!(
+                text.contains("Never make up facts, and never say you did something you didn't do")
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_meeting_gives_one_step_to_each_reply_and_stops_after_the_fourth() {
+        let step = |n| onboarding(Some(n), false);
+        let (first, second, third, fourth) = (step(0), step(1), step(2), step(3));
+        assert!(first.contains("ask what they'd like to be called, and only that"));
+        assert!(!first.contains("what is on their plate") && !first.contains("Somewhere natural"));
+        assert!(second.contains("Then ask how they like work done, or what is on their plate"));
+        assert!(!second.contains("ask what they'd like to be called"));
+        assert!(third.contains("Offer to take a first real errand"));
+        assert!(fourth.contains("Somewhere natural in this reply, tell them once"));
+        for text in [&first, &second, &third, &fourth] {
+            assert!(text.contains("ask exactly one question in that reply"));
+            assert!(text.contains("Ask each question at most once in this chat"));
+            assert!(text.contains("If they ignore or skip a question, drop it and don't push"));
+        }
+        let after = step(4);
+        assert!(
+            !after.contains("This is still a first meeting")
+                && !after.contains("This is a first meeting")
+        );
+        assert!(
+            after.contains("you run errands for them"),
+            "what it can do is still answered"
+        );
+        assert!(
+            !onboarding(Some(1), true).contains("This is still a first meeting"),
+            "never after a compaction"
+        );
+        assert!(!onboarding(None, false).contains("first meeting"));
+    }
+
+    #[test]
+    fn the_capability_wording_is_the_only_place_remember_appears_when_onboarding() {
+        let text = onboarding(Some(1), false)
+            .replace("you remember what needs doing and what can be done", "");
+        for word in [
+            "tool",
+            "transcript",
+            "compaction",
+            "memory search",
+            "markdown",
+        ] {
+            assert!(
+                !text.to_lowercase().contains(word),
+                "{word} is in the onboarding prompt"
+            );
+        }
     }
 }
