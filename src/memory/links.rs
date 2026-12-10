@@ -5,8 +5,8 @@
 //! With no query the first passages come back, in the order they are written.
 //!
 //! Any http or https link the model gives is read, so the address is the model's choice and is held to a rule: no
-//! userinfo, and no host that is or resolves to a loopback, private, link-local, multicast or otherwise non-public
-//! address (IPv4 and IPv6). The rule is applied to the link, to every redirect target (at most REDIRECTS), and, for names,
+//! userinfo, and no host that is or resolves to a private, link-local (including the cloud metadata address), shared,
+//! multicast, unspecified or unique-local address (IPv4 and IPv6); loopback is readable. The rule is applied to the link, to every redirect target (at most REDIRECTS), and, for names,
 //! to the addresses the name resolves to at connect time. It is read for at most TIMEOUT and MAX_BYTES, and only text is read (text/*, markdown, JSON); HTML is
 //! read as its text. PDFs and other binary files are refused with a line that says so.
 
@@ -72,12 +72,12 @@ pub fn is_public(ip: IpAddr) -> bool {
             let o = ip.octets();
             ip.is_loopback()
                 || !(ip.is_private()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || o[0] == 0
-                || (o[0] == 100 && (64..128).contains(&o[1])))
+                    || ip.is_link_local()
+                    || ip.is_multicast()
+                    || ip.is_unspecified()
+                    || ip.is_broadcast()
+                    || o[0] == 0
+                    || (o[0] == 100 && (64..128).contains(&o[1])))
         }
         IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
             Some(v4) => is_public(IpAddr::V4(v4)),
@@ -85,9 +85,9 @@ pub fn is_public(ip: IpAddr) -> bool {
                 let first = ip.segments()[0];
                 ip.is_loopback()
                     || !(ip.is_unspecified()
-                    || ip.is_multicast()
-                    || first & 0xfe00 == 0xfc00
-                    || first & 0xffc0 == 0xfe80)
+                        || ip.is_multicast()
+                        || first & 0xfe00 == 0xfc00
+                        || first & 0xffc0 == 0xfe80)
             }
         },
     }

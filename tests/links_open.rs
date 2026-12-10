@@ -14,9 +14,7 @@ use std::{
 };
 
 async fn refused(link: &str) -> String {
-    let err = links::read(link, Limits::default())
-        .await
-        .expect_err(link);
+    let err = links::read(link, Limits::default()).await.expect_err(link);
     format!("{err:#}")
 }
 
@@ -77,7 +75,9 @@ async fn links_to_private_and_metadata_addresses_are_refused() {
         "http://[fd12::1]/x",
     ] {
         assert!(
-            refused(link).await.contains("only public http or https links"),
+            refused(link)
+                .await
+                .contains("only public http or https links"),
             "{link}"
         );
     }
@@ -147,7 +147,11 @@ async fn loopback_links_are_read_without_the_test_switch() {
         let page = links::read(&format!("http://{host}:{port}/x"), Limits::default())
             .await
             .unwrap_or_else(|e| panic!("{host}: {e:#}"));
-        assert!(page.text.contains("hello from loopback"), "{host}: {}", page.text);
+        assert!(
+            page.text.contains("hello from loopback"),
+            "{host}: {}",
+            page.text
+        );
     }
 }
 
