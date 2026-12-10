@@ -103,8 +103,10 @@ pub async fn respond(
     }
     store.add_message(&who, &today, USER, message)?;
     // The model sees the newest four messages, grouped by speaker (see `messages_of`). Older ones are compacted.
+    let mut all = store.history(&who, &today)?;
+    // The replies they have already had today say which step of the first meeting this one is: the model only sees four messages.
+    let first_meeting_step = Some(all.iter().filter(|m| m.role == ASSISTANT).count());
     let history = {
-        let mut all = store.history(&who, &today)?;
         let start = all.len().saturating_sub(MODEL_HISTORY);
         all.split_off(start)
     };
@@ -154,6 +156,8 @@ pub async fn respond(
         web: tools.iter().any(|t| t.spec().name == "web_search"),
         look_up: look_up == Some(true) && offer_remember,
         compacted: store.has_compacted(&who)? || store.has_earlier_day(&who, &today)?,
+        onboarding: request.onboarding,
+        first_meeting_step,
     }
     .render();
 

@@ -45,6 +45,7 @@ dm --request request.json -p        # the reply alone, as plain text
 | `--model <provider>/<model-id>` | Else the request's `model`, else the model marked `default`. |
 | `--agent`, `--person`, `--time-zone`, `--system`, `--system-file` | Set the request's fields of the same name. |
 | `--providers <file>` | The providers, when the request has none; else `<home>/providers.json`. |
+| `--onboarding` | This is the account's default assistant: it says what it can do (learn, remember, run errands; the paid WhatsApp line) and meets a new person one step per reply. Also `"onboarding": true` in the request, or `DM_ONBOARDING=1`. Off by default, so no other agent is told any of it. |
 | `--tools <file or URL>` | The tools, when the request has none; else `<home>/tools.json`; else `remember` alone. |
 | `--home <dir>` | Where dm keeps its data: `$DM_HOME`, else `~/.dm` (from the OS when `HOME` is not set). |
 | `--no-jobs` | Leave compaction and summaries for `dm jobs`. |

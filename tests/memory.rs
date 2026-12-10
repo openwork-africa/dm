@@ -392,3 +392,65 @@ async fn notes_are_written_through_a_part_file_and_renamed() {
         .contains("jazz"));
     assert!(!notes.join("thandi.md.part").exists());
 }
+
+#[tokio::test]
+async fn the_default_assistants_first_meeting_advances_by_the_replies_already_given() {
+    let mock = serve((0..6).map(|n| text_reply(&format!("reply {n}"))).collect());
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    for message in ["hey", "Sam", "I run a bakery", "sure", "thanks", "ok"] {
+        let mut request = common::request("openai-completions", &mock.url, message);
+        request.lookup = None;
+        request.onboarding = true;
+        dm::respond(
+            &store,
+            &reqwest::Client::new(),
+            &request,
+            &mut Collected::default(),
+        )
+        .await
+        .unwrap();
+    }
+    let systems: Vec<String> = mock
+        .requests()
+        .iter()
+        .map(|r| {
+            r.body["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert!(systems[0].contains("ask what they'd like to be called, and only that"));
+    assert!(
+        systems[1].contains("what is on their plate")
+            && !systems[1].contains("what they'd like to be called, and only that")
+    );
+    assert!(systems[2].contains("Offer to take a first real errand"));
+    assert!(systems[3].contains("Somewhere natural in this reply"));
+    for later in &systems[4..] {
+        assert!(
+            !later.contains("first meeting"),
+            "nothing of the first meeting after the fourth reply"
+        );
+        assert!(later.contains("you run errands for them"));
+    }
+    // An agent that is not the default assistant is told none of it.
+    let other = serve(vec![text_reply("hi")]);
+    let mut request = common::request("openai-completions", &other.url, "hey");
+    request.lookup = None;
+    request.agent = Some("someone-else".into());
+    dm::respond(
+        &store,
+        &reqwest::Client::new(),
+        &request,
+        &mut Collected::default(),
+    )
+    .await
+    .unwrap();
+    let system = other.requests()[0].body["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!system.contains("worklyn.me/pay") && !system.contains("run errands"));
+}

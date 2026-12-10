@@ -27,6 +27,10 @@ pub struct Request {
     pub system: Option<String>,
     #[serde(default)]
     pub message: Option<String>,
+    /// This is the account's default assistant: it says what it can do, and meets a new person step by step. Off for every
+    /// other agent.
+    #[serde(default)]
+    pub onboarding: bool,
     /// Decide before each answer whether it needs `remember` (when it is one of the tools); without it, it is always
     /// offered.
     #[serde(default)]

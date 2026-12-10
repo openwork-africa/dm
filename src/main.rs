@@ -67,6 +67,10 @@ struct Ask {
     /// An IANA time zone [default: this machine's]
     #[arg(long)]
     time_zone: Option<String>,
+    /// This is the account's default assistant: it says what it can do and meets a new person step by step
+    /// [also on when $DM_ONBOARDING is 1 or true]
+    #[arg(long)]
+    onboarding: bool,
     /// The agent's instructions
     #[arg(long, conflicts_with = "system_file")]
     system: Option<String>,
@@ -198,6 +202,10 @@ impl Ask {
         set(&mut request.person, &self.person);
         set(&mut request.time_zone, &self.time_zone);
         set(&mut request.system, &self.system);
+        if self.onboarding || matches!(std::env::var("DM_ONBOARDING").as_deref(), Ok("1" | "true"))
+        {
+            request.onboarding = true;
+        }
         if let Some(path) = &self.system_file {
             request.system = Some(
                 std::fs::read_to_string(path)
