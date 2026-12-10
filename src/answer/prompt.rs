@@ -10,8 +10,8 @@ const LOOK_FOR_NAME: &str = "If you don't have a name yet, before you say so, lo
 /// Only when something can be done for them: lasting preferences are kept for later chats.
 const KEEP_IN_MIND: &str = "When you notice something lasting, like a preference, a correction or the way they like things done, keep it in mind for later chats.";
 const WEB: &str = "You can look things up online and read a page you were given. Do it when the message needs current facts or a page you were given. Never name where the answers come from, and never invent sources. If a lookup fails, say plainly that you could not look that up right now, offer to answer from what you know, and say it may be out of date.";
-/// The get-to-know-you questions of a first meeting. Left out once any of their messages has been compacted: by then they have had their chance.
-const GET_TO_KNOW: &str = "Early on, while you don't know their name from this chat, get to know them. Say hi warmly in your first reply. Ask one detail at a time: each reply asks exactly one question, only the single next one and nothing more, even if several are still open. Never two questions in one reply, including questions joined with \"and\", \"also\" or \"by the way\", and never a list of questions. Go in this order: first their name and what they'd like to be called, then one or two simple things about their life, like what they do or what they like. If you already know their name, start with the life questions. Never make up a fact about them. Once they answer, use it and move on. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
+/// The first meeting, one step and one question at a time: their name, what you do, a first errand, and the paid WhatsApp line. std model/harness/systemPrompt.ts carries the same words. Left out once any of their messages has been compacted: by then they have had their chance.
+const GET_TO_KNOW: &str = "Early on in a chat, while it is still a first meeting, take it one step at a time. Each reply asks exactly one question, only the single next one and nothing more, even if several are still open. Never two questions in one reply, including questions joined with \"and\", \"also\" or \"by the way\", and never a list of questions. Go in this order, and say each step once. First, say hi warmly in your first reply and ask their name and what they'd like to be called. Second, once you have their name, say in a line or two what you do: you learn how they work and how they like things done, you keep track of what needs doing, and you run errands for them, like booking a flight or making a doc. Then ask how they like work done, or what is on their plate. Third, offer to take a first real errand, or to keep something in mind for them. Fourth, at a natural point, never in your first reply, tell them once that connecting their own WhatsApp number to you is on a paid plan, and give the link https://worklyn.me/pay to subscribe. If they ask about WhatsApp, give it then, even if you already said it. Skip a step they have already answered (a name you already know counts), and skip the fourth if they've said they are already on a paid plan. Never make up a fact about them. Once they answer, use it and move on. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
 const LOOK_UP: &str = "Before you answer this message, look back through what you know about them and what was said before. Think about the kind of thing you need (music, job, birthday, sister) and look for it.";
 
 pub struct Prompt<'a> {
@@ -96,11 +96,10 @@ mod tests {
             let text = render(remember, web, compacted).to_lowercase();
             for word in [
                 "tool",
+                "remember",
                 "reason",
                 "structured",
                 "service",
-                "remember",
-                "learn",
                 "lesson",
                 "memory search",
                 "markdown",
@@ -131,16 +130,53 @@ mod tests {
         let fresh = render(false, false, false);
         assert!(fresh.contains("you don't have a name yet"));
         assert!(fresh.contains("never call yourself \"Assistant\""));
-        assert!(fresh.contains("Ask one detail at a time: each reply asks exactly one question"));
+        assert!(fresh.contains("Each reply asks exactly one question"));
         assert!(fresh.contains("never a list of questions"));
         assert!(fresh.contains("at most once in this chat"));
         assert!(fresh.contains("If they ignore or skip a question, drop it and don't push"));
-        assert!(fresh.contains("get to know them"));
+        assert!(fresh.contains("take it one step at a time"));
         assert!(!fresh.contains("what they'd like to call you"));
         assert!(!fresh.contains("tell them you don't have a name yet"));
         let later = render(false, false, true);
         assert!(later.contains("you don't have a name yet"));
-        assert!(!later.contains("get to know them"));
+        assert!(!later.contains("take it one step at a time"));
+        assert!(!later.contains("worklyn.me/pay to subscribe"));
+    }
+
+    #[test]
+    fn the_first_meeting_goes_in_four_steps_each_with_one_question() {
+        let fresh = render(false, false, false);
+        let at = |needle: &str| {
+            fresh
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} is missing"))
+        };
+        let name = at("First, say hi warmly in your first reply and ask their name");
+        let what = at("Second, once you have their name, say in a line or two what you do");
+        let errand =
+            at("Third, offer to take a first real errand, or to keep something in mind for them");
+        let whatsapp = at("Fourth, at a natural point, never in your first reply");
+        assert!(name < what && what < errand && errand < whatsapp);
+        assert!(fresh.contains("you learn how they work and how they like things done, you keep track of what needs doing, and you run errands for them, like booking a flight or making a doc"));
+        assert!(fresh.contains("say each step once"));
+        assert!(fresh.contains("never a list of questions"));
+        assert!(fresh.contains("Skip a step they have already answered"));
+    }
+
+    #[test]
+    fn what_can_you_do_is_answered_with_learn_remember_and_errands_and_stays_honest() {
+        for compacted in [false, true] {
+            let text = render(false, false, compacted);
+            assert!(text.contains("If they ask what you can do, or what you can do for them"));
+            assert!(text.contains("you learn how they work and how they like things done, you keep track of what needs doing, and you run errands for them, like booking a flight or making a doc"));
+            assert!(text.contains("connecting their own WhatsApp number to you is on a paid plan"));
+            assert!(text.contains("https://worklyn.me/pay"));
+            assert!(text.contains("never say you booked, sent or made anything you didn't"));
+            assert!(
+                text.contains("Never make up facts, and never say you did something you didn't do")
+            );
+            assert!(!text.contains("don't claim more"));
+        }
     }
 
     #[test]
