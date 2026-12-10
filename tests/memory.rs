@@ -395,10 +395,18 @@ async fn notes_are_written_through_a_part_file_and_renamed() {
 
 #[tokio::test]
 async fn the_default_assistants_first_meeting_advances_by_the_replies_already_given() {
-    let mock = serve((0..6).map(|n| text_reply(&format!("reply {n}"))).collect());
+    let mock = serve((0..7).map(|n| text_reply(&format!("reply {n}"))).collect());
     let home = tempfile::tempdir().unwrap();
     let store = Store::open(home.path()).unwrap();
-    for message in ["hey", "Sam", "I run a bakery", "sure", "thanks", "ok"] {
+    for message in [
+        "hey",
+        "Sam",
+        "I run a bakery",
+        "sure",
+        "thanks",
+        "ok",
+        "bye",
+    ] {
         let mut request = common::request("openai-completions", &mock.url, message);
         request.lookup = None;
         request.onboarding = true;
@@ -423,17 +431,26 @@ async fn the_default_assistants_first_meeting_advances_by_the_replies_already_gi
         .collect();
     assert!(systems[0].contains("ask what they'd like to be called, and only that"));
     assert!(
-        systems[1].contains("what is on their plate")
+        systems[1].contains("ask whether they run their own business")
             && !systems[1].contains("what they'd like to be called, and only that")
     );
-    assert!(systems[2].contains("Offer to take a first real errand"));
-    assert!(systems[3].contains("Somewhere natural in this reply"));
+    assert!(
+        systems[2].contains("what is on their plate")
+            && systems[2].contains("make the examples fit that a little")
+    );
+    assert!(systems[3].contains("Offer to take a first real errand"));
     for later in &systems[4..] {
         assert!(
             !later.contains("first meeting"),
             "nothing of the first meeting after the fourth reply"
         );
         assert!(later.contains("you run errands for them"));
+    }
+    for system in &systems {
+        assert!(
+            system.contains("If they want to connect their own WhatsApp number to you"),
+            "the standing rule is always there"
+        );
     }
     // An agent that is not the default assistant is told none of it.
     let other = serve(vec![text_reply("hi")]);
