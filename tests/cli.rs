@@ -230,3 +230,123 @@ fn key_commands_find_the_home_without_home_set() {
     assert_eq!(sent.header("x-home-env"), Some(tilde));
     assert!(!String::from_utf8_lossy(&out.stdout).contains(CMD_KEY));
 }
+
+fn dm_with_stdin(home: &Path, args: &[&str], stdin: &str) -> std::process::Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dm"))
+        .args(args)
+        .env("DM_HOME", home)
+        .env("TZ", "Africa/Johannesburg")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn history_of(home: &Path, args: &[&str]) -> Vec<Value> {
+    let out = dm(home, &[&["history"], args].concat());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn recorded_turns_join_the_history_and_count_as_replies() {
+    let home = tempfile::tempdir().unwrap();
+    let who = ["--agent", "helper", "--person", "p1"];
+    let onboarding = |home: &Path| {
+        let out = dm(home, &[&["onboarding"], &who[..]].concat());
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let before = onboarding(home.path());
+    assert!(before.contains("what they'd like to be called"));
+    assert!(before.contains("https://worklyn.me/pay"));
+
+    let body = json!({ "turns": [
+        { "role": "user", "content": "can you analyze the market", "at": "2026-12-10T08:00:00+02:00" },
+        { "role": "assistant", "content": "Here is the market." },
+    ] });
+    let out = dm_with_stdin(
+        home.path(),
+        &[&["record"], &who[..]].concat(),
+        &body.to_string(),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        "{\"recorded\":2}"
+    );
+
+    let said = history_of(home.path(), &who);
+    assert_eq!(said.len(), 2);
+    assert_eq!(said[0]["role"], "user");
+    assert_eq!(said[0]["at"], "2026-12-10T06:00:00.000Z");
+    assert_eq!(said[1]["content"], "Here is the market.");
+
+    let after = onboarding(home.path());
+    assert!(after.contains("ask whether they run their own business"));
+    assert!(!after.contains("what they'd like to be called"));
+    // another person is untouched
+    let other = dm(
+        home.path(),
+        &["onboarding", "--agent", "helper", "--person", "p2"],
+    );
+    assert!(String::from_utf8(other.stdout)
+        .unwrap()
+        .contains("what they'd like to be called"));
+}
+
+#[test]
+fn a_bad_record_stores_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    for body in [
+        json!({ "turns": [{ "role": "user", "content": "hi" }, { "role": "bot", "content": "x" }] }),
+        json!({ "turns": [{ "role": "user", "content": "hi" }, { "role": "assistant", "content": "  " }] }),
+        json!({ "turns": [{ "role": "user", "content": "hi", "at": "yesterday" }] }),
+    ] {
+        let out = dm_with_stdin(home.path(), &["record"], &body.to_string());
+        assert!(!out.status.success());
+    }
+    assert!(history_of(home.path(), &[]).is_empty());
+}
+
+#[test]
+fn onboarding_prints_what_dm_puts_in_its_own_prompt() {
+    let mock = serve(vec![answer()]);
+    let home = tempfile::tempdir().unwrap();
+    let providers = providers_file(home.path(), &mock.url, "literal");
+    let text = String::from_utf8(dm(home.path(), &["onboarding"]).stdout).unwrap();
+    let out = dm(
+        home.path(),
+        &[
+            "-p",
+            "hi",
+            "--onboarding",
+            "--providers",
+            providers.to_str().unwrap(),
+            "--no-jobs",
+        ],
+    );
+    assert!(out.status.success());
+    let system = mock.requests()[0].body["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!text.trim().is_empty());
+    assert!(system.contains(text.trim()));
+}

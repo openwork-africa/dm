@@ -4,6 +4,7 @@ use dm::{
     config::{tools::Tools, Providers},
     day, home, jobs,
     output::{JsonLines, PlainText, Sink},
+    record::Record,
     request::{read_providers, Request, DEFAULT_AGENT},
     who::Who,
     Store,
@@ -115,11 +116,38 @@ enum Command {
         #[arg(long)]
         day: Option<String>,
     },
+    /// Add turns said elsewhere to a conversation's history, without running the model. Reads
+    /// {"turns":[{"role":"user"|"assistant","content":"...","at":"<RFC 3339>"}],"model":"<provider>/<id>"} on stdin
+    Record {
+        #[arg(long, default_value = DEFAULT_AGENT)]
+        agent: String,
+        #[arg(long)]
+        person: Option<String>,
+        /// An IANA time zone [default: this machine's]
+        #[arg(long)]
+        time_zone: Option<String>,
+    },
+    /// Print what the default assistant's prompt adds for onboarding as this person's next reply stands, exactly as `dm`
+    /// would put it in its own prompt
+    Onboarding {
+        #[arg(long, default_value = DEFAULT_AGENT)]
+        agent: String,
+        #[arg(long)]
+        person: Option<String>,
+        /// An IANA time zone [default: this machine's]
+        #[arg(long)]
+        time_zone: Option<String>,
+    },
 }
 
 /// A path argument, with `~` expanded even when the shell did not.
 fn path(raw: &str) -> Result<PathBuf, std::convert::Infallible> {
     Ok(home::expand(Path::new(raw)))
+}
+
+fn zone_of(name: Option<String>) -> Result<chrono_tz::Tz> {
+    name.as_deref()
+        .map_or_else(|| day::zone(&day::system_zone()), day::zone)
 }
 
 fn dm_home(given: Option<PathBuf>) -> Result<PathBuf> {
@@ -262,6 +290,34 @@ async fn run(cli: Cli, home: PathBuf) -> Result<()> {
             for message in store.messages(&who, &day, true)? {
                 println!("{}", serde_json::to_string(&message)?);
             }
+        }
+        Some(Command::Record {
+            agent,
+            person,
+            time_zone,
+        }) => {
+            let who = Who::new(&agent, person.as_deref())?;
+            if std::io::stdin().is_terminal() {
+                bail!("give the record JSON on stdin");
+            }
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            let record = Record::parse(&text)?;
+            let store = Store::open(&home)?;
+            let recorded = dm::record::record(&store, &who, zone_of(time_zone)?, &record)?;
+            println!("{}", serde_json::json!({ "recorded": recorded }));
+        }
+        Some(Command::Onboarding {
+            agent,
+            person,
+            time_zone,
+        }) => {
+            let who = Who::new(&agent, person.as_deref())?;
+            let store = Store::open(&home)?;
+            println!(
+                "{}",
+                dm::onboarding_text(&store, &who, zone_of(time_zone)?)?
+            );
         }
     }
     Ok(())

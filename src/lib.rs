@@ -6,6 +6,7 @@ pub mod config;
 pub mod day;
 pub mod memory;
 pub mod provider;
+pub mod record;
 pub mod store;
 pub mod tools;
 pub mod who;
@@ -15,7 +16,7 @@ pub use answer::output;
 pub use config::{home, request};
 pub use memory::{compaction, jobs};
 
-pub use answer::{respond, Answered};
+pub use answer::{onboarding_text, respond, Answered};
 pub use provider::chat::Usage;
 pub use request::Request;
 pub use store::{messages::StoredMessage, Store};

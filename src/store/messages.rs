@@ -22,6 +22,18 @@ pub const ASSISTANT: &str = "assistant";
 impl Store {
     pub fn add_message(&self, who: &Who, day: &str, role: &str, content: &str) -> Result<()> {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.add_message_at(who, day, role, content, &at)
+    }
+
+    /// A message that was said at `at` (RFC 3339, UTC, millisecond precision as `add_message` writes it).
+    pub fn add_message_at(
+        &self,
+        who: &Who,
+        day: &str,
+        role: &str,
+        content: &str,
+        at: &str,
+    ) -> Result<()> {
         self.conn.execute(
             "INSERT INTO messages (agent, person, day, role, content, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![who.agent, who.person, day, role, content, at],

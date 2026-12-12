@@ -295,6 +295,8 @@ reply's text is printed, as it streams. Errors go to stderr as `dm: ...`, with e
 | `dm` | Answer a request (above). |
 | `dm jobs [--request <file> \| --providers <file>]` | Run pending compaction and summaries; prints `{"done","failed","waiting"}`. Summaries need providers and wait without them. |
 | `dm history [--agent <name>] [--person <id>] [--day YYYY-MM-DD]` | A day's messages as JSON lines (default: the day they last spoke on). |
+| `dm record [--agent <name>] [--person <id>] [--time-zone <zone>]` | Add turns said elsewhere to the history, without running the model. Reads `{"turns":[{"role":"user\|assistant","content":"...","at":"<RFC 3339>"}],"model":"<provider>/<id>"}` on stdin (`at` and `model` optional); prints `{"recorded":<n>}`. Nothing is stored unless every turn is valid. Recorded turns count like dm's own: replies advance the first meeting, and they are compacted and summarised. |
+| `dm onboarding [--agent <name>] [--person <id>] [--time-zone <zone>]` | Print what the default assistant's prompt adds for onboarding as this person's next reply stands (what it can do, the WhatsApp rule, and the first-meeting sentence when one is due), exactly as `dm --onboarding` would put it in its own prompt. Runs no model and writes nothing. |
 | `dm --version` | |
 
 ## Developing
@@ -310,6 +312,7 @@ and their checksums.
 | file | |
 | --- | --- |
 | `src/main.rs` | the command line |
+| `src/record.rs` | `dm record`: turns said elsewhere, added to the history |
 | `src/config/` | the providers and models (`mod.rs`), the request, the tools JSON, key resolution, the home directory |
 | `src/answer/` | one answer start to end (`mod.rs`), the tool loop (`rounds.rs`), the lookup decision, the system prompt, the output lines |
 | `src/tools/` | the `Tool` trait and setting up a request's tools (`mod.rs`), one file per kind (builtin, js, http), what a skill says of itself |
