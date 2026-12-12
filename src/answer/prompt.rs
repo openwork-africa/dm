@@ -27,6 +27,19 @@ const FIRST_MEETING: [&str; 4] = [
 const FIRST_MEETING_RULES: &str = "Skip anything they have already answered. Never make up a fact about them. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
 const LOOK_UP: &str = "Before you answer this message, look back through what you know about them and what was said before. Think about the kind of thing you need (music, job, birthday, sister) and look for it.";
 
+/// What the default assistant's prompt adds for onboarding: what it can do and the WhatsApp rule, then the sentence of the
+/// first meeting this reply gets, when one is due. `dm onboarding` prints the same parts, so another harness can be
+/// given exactly what dm would give itself.
+pub fn onboarding_parts(first_meeting_step: Option<usize>, compacted: bool) -> Vec<String> {
+    let mut parts = vec![format!("{CAPABILITY} {WHATSAPP}")];
+    if let Some(step) = first_meeting_step.filter(|_| !compacted) {
+        if let Some(text) = FIRST_MEETING.get(step) {
+            parts.push(format!("{text} {FIRST_MEETING_RULES}"));
+        }
+    }
+    parts
+}
+
 pub struct Prompt<'a> {
     pub notes: &'a Notes,
     pub now: &'a str,
@@ -65,12 +78,7 @@ impl Prompt<'_> {
             parts.push(GET_TO_KNOW.to_string());
         }
         if self.onboarding {
-            parts.push(format!("{CAPABILITY} {WHATSAPP}"));
-            if let Some(step) = self.first_meeting_step.filter(|_| !self.compacted) {
-                if let Some(text) = FIRST_MEETING.get(step) {
-                    parts.push(format!("{text} {FIRST_MEETING_RULES}"));
-                }
-            }
+            parts.extend(onboarding_parts(self.first_meeting_step, self.compacted));
         }
         match (self.remember, self.others) {
             (true, false) => parts.push(format!(

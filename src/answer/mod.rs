@@ -22,6 +22,7 @@ use crate::{
     who::Who,
 };
 use anyhow::{anyhow, Result};
+use chrono_tz::Tz;
 use output::{Line, Sink};
 use prompt::Prompt;
 use rounds::answer;
@@ -105,7 +106,7 @@ pub async fn respond(
     // The model sees the newest four messages, grouped by speaker (see `messages_of`). Older ones are compacted.
     let mut all = store.history(&who, &today)?;
     // The replies they have already had today say which step of the first meeting this one is: the model only sees four messages.
-    let first_meeting_step = Some(all.iter().filter(|m| m.role == ASSISTANT).count());
+    let first_meeting_step = Some(replies_in(&all));
     let history = {
         let start = all.len().saturating_sub(MODEL_HISTORY);
         all.split_off(start)
@@ -155,7 +156,7 @@ pub async fn respond(
         others: tools.len() > usize::from(offer_remember),
         web: tools.iter().any(|t| t.spec().name == "web_search"),
         look_up: look_up == Some(true) && offer_remember,
-        compacted: store.has_compacted(&who)? || store.has_earlier_day(&who, &today)?,
+        compacted: is_compacted(store, &who, &today)?,
         onboarding: request.onboarding,
         first_meeting_step,
     }
@@ -192,6 +193,25 @@ pub async fn respond(
         cost_usd: answered.cost_usd,
     });
     Ok(answered)
+}
+
+/// How many replies the history holds: the step of the first meeting the next reply is.
+fn replies_in(history: &[StoredMessage]) -> usize {
+    history.iter().filter(|m| m.role == ASSISTANT).count()
+}
+
+/// Whether the first meeting is behind them: some of their messages were compacted, or they were answered on an earlier day.
+fn is_compacted(store: &Store, who: &Who, today: &str) -> Result<bool> {
+    Ok(store.has_compacted(who)? || store.has_earlier_day(who, today)?)
+}
+
+/// What the default assistant's prompt adds for onboarding as the person's next reply stands, as `respond` would put it
+/// (parts joined by a blank line), without running the model or writing anything.
+pub fn onboarding_text(store: &Store, who: &Who, zone: Tz) -> Result<String> {
+    let today = day::Moment::new(zone).day;
+    let step = replies_in(&store.history(who, &today)?);
+    let compacted = is_compacted(store, who, &today)?;
+    Ok(prompt::onboarding_parts(Some(step), compacted).join("\n\n"))
 }
 
 /// How many of the newest messages of the day go to the model.
