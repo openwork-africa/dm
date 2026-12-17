@@ -14,6 +14,10 @@ const WEB: &str = "You can look things up online and read a page you were given.
 const GET_TO_KNOW: &str = "Early on, while you don't know their name from this chat, get to know them. Say hi warmly in your first reply. Ask one detail at a time: each reply asks exactly one question, only the single next one and nothing more, even if several are still open. Never two questions in one reply, including questions joined with \"and\", \"also\" or \"by the way\", and never a list of questions. Go in this order: first their name and what they'd like to be called, then one or two simple things about their life, like what they do or what they like. If you already know their name, start with the life questions. Never make up a fact about them. Once they answer, use it and move on. Ask each question at most once in this chat: if the answer isn't in the chat, don't ask it again. If they ignore or skip a question, drop it and don't push.";
 /// What the default assistant says it can do, whenever they ask. Only when onboarding is on (the account's default assistant): other agents are not told it.
 const CAPABILITY: &str = "If they ask what you can do, or what you can do for them, answer in your own words and keep it short: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. When they hand you an errand, do the part you can do here, like finding options or drafting the doc, and say plainly what's left. Never say it's booked, sent or made, and never promise it will be. Don't promise more than that.";
+/// The default assistant's capability when work can be handed over: it no longer stops at the part it can do here.
+const CAPABILITY_HANDS_OVER: &str = "If they ask what you can do, or what you can do for them, answer in your own words and keep it short: you learn how they work and how they like things done, you remember what needs doing and what can be done, and you run errands for them, like booking a flight or making a doc. When they hand you an errand, hand it over to be carried out. Never say it's booked, sent or made until the result says so. Don't promise more than that.";
+/// Only when the mail tool is offered: when to hand work over, how to write the request, and when to ask first.
+const MAIL: &str = "You can get things done for them, not only talk: hand the work over with the mail tool and it is carried out in their workspace. Use it whenever they want something done rather than answered: made, changed, filed, set up, found in their own things, or sent. Write the request so it stands alone: what to do, with every name, detail and exact wording it needs, because whoever carries it out sees only your request and this chat. Hand over once per reply, with everything in it. If it means something goes out to someone else, like a message, an email or a booking, show them exactly what would go out and ask first; hand it over only after they say yes, and say in the request that they approved it. For questions, chat and anything you can answer yourself, don't hand over. After you hand over, say one short line that you're on it: the result is added after your line, so don't say it's done and don't guess what it will be. If the hand-over is refused, tell them plainly it wasn't done, and do what you can here.";
 /// A standing rule of the default assistant, not a step: the paid plan and the pay link come up only when they want to connect their own WhatsApp number.
 const WHATSAPP: &str = "If they want to connect their own WhatsApp number to you, tell them it's on a paid plan and they can subscribe at https://worklyn.me/pay. Don't bring it up otherwise.";
 /// The sentences of a first meeting, one for each reply, chosen by the code from how many replies you have already given: the model cannot be trusted to count them from a history of four messages. 0 greets, 1 asks whether they run a business, 2 says what you do, 3 offers a first errand. After that, nothing. std model/harness/systemPrompt.ts has the same steps in one paragraph.
@@ -30,8 +34,17 @@ const LOOK_UP: &str = "Before you answer this message, look back through what yo
 /// What the default assistant's prompt adds for onboarding: what it can do and the WhatsApp rule, then the sentence of the
 /// first meeting this reply gets, when one is due. `dm onboarding` prints the same parts, so another harness can be
 /// given exactly what dm would give itself.
-pub fn onboarding_parts(first_meeting_step: Option<usize>, compacted: bool) -> Vec<String> {
-    let mut parts = vec![format!("{CAPABILITY} {WHATSAPP}")];
+pub fn onboarding_parts(
+    first_meeting_step: Option<usize>,
+    compacted: bool,
+    mail: bool,
+) -> Vec<String> {
+    let capability = if mail {
+        CAPABILITY_HANDS_OVER
+    } else {
+        CAPABILITY
+    };
+    let mut parts = vec![format!("{capability} {WHATSAPP}")];
     if let Some(step) = first_meeting_step.filter(|_| !compacted) {
         if let Some(text) = FIRST_MEETING.get(step) {
             parts.push(format!("{text} {FIRST_MEETING_RULES}"));
@@ -49,6 +62,8 @@ pub struct Prompt<'a> {
     pub others: bool,
     /// Looking things up online is offered.
     pub web: bool,
+    /// Work can be handed over to be carried out.
+    pub mail: bool,
     pub look_up: bool,
     /// Some of their earlier messages have already been compacted.
     pub compacted: bool,
@@ -78,7 +93,11 @@ impl Prompt<'_> {
             parts.push(GET_TO_KNOW.to_string());
         }
         if self.onboarding {
-            parts.extend(onboarding_parts(self.first_meeting_step, self.compacted));
+            parts.extend(onboarding_parts(
+                self.first_meeting_step,
+                self.compacted,
+                self.mail,
+            ));
         }
         match (self.remember, self.others) {
             (true, false) => parts.push(format!(
@@ -92,6 +111,9 @@ impl Prompt<'_> {
         }
         if self.web {
             parts.push(WEB.to_string());
+        }
+        if self.mail {
+            parts.push(MAIL.to_string());
         }
         if self.look_up && self.remember {
             parts.push(LOOK_UP.to_string());
@@ -112,6 +134,7 @@ mod tests {
             remember,
             others: false,
             web,
+            mail: false,
             look_up: false,
             compacted,
             onboarding: false,
@@ -236,6 +259,7 @@ mod tests {
                 remember,
                 others: false,
                 web: false,
+                mail: false,
                 look_up: true,
                 compacted: true,
                 onboarding: false,
@@ -255,6 +279,7 @@ mod tests {
             remember: true,
             others: true,
             web: true,
+            mail: false,
             look_up: false,
             compacted,
             onboarding: true,
@@ -355,5 +380,50 @@ mod tests {
                 "{word} is in the onboarding prompt"
             );
         }
+    }
+
+    fn mail_prompt(onboarding: bool, mail: bool) -> String {
+        Prompt {
+            notes: &Notes::default(),
+            now: "Monday",
+            system: None,
+            remember: true,
+            others: true,
+            web: false,
+            mail,
+            look_up: false,
+            compacted: false,
+            onboarding,
+            first_meeting_step: Some(0),
+        }
+        .render()
+    }
+
+    #[test]
+    fn without_mail_the_prompt_holds_nothing_of_handing_over() {
+        for onboarding in [false, true] {
+            let text = mail_prompt(onboarding, false);
+            assert!(!text.contains(MAIL));
+            assert!(!text.contains(CAPABILITY_HANDS_OVER));
+            assert_eq!(text.contains(CAPABILITY), onboarding);
+        }
+    }
+
+    #[test]
+    fn with_mail_the_hand_over_words_are_added_and_the_default_assistant_hands_errands_over() {
+        let plain = mail_prompt(false, true);
+        assert!(plain.contains(MAIL));
+        assert!(!plain.contains(CAPABILITY) && !plain.contains(CAPABILITY_HANDS_OVER));
+        let default = mail_prompt(true, true);
+        assert!(default.contains(MAIL));
+        assert!(default.contains(CAPABILITY_HANDS_OVER));
+        assert!(!default.contains(CAPABILITY));
+    }
+
+    #[test]
+    fn onboarding_text_never_carries_the_hand_over_capability() {
+        let parts = onboarding_parts(Some(0), false, false).join("\n\n");
+        assert!(parts.contains(CAPABILITY));
+        assert!(!parts.contains(CAPABILITY_HANDS_OVER));
     }
 }

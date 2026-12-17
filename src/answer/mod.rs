@@ -155,6 +155,7 @@ pub async fn respond(
         remember: offer_remember,
         others: tools.len() > usize::from(offer_remember),
         web: tools.iter().any(|t| t.spec().name == "web_search"),
+        mail: tools.iter().any(|t| t.spec().name == "mail" && t.usable()),
         look_up: look_up == Some(true) && offer_remember,
         compacted: is_compacted(store, &who, &today)?,
         onboarding: request.onboarding,
@@ -211,7 +212,7 @@ pub fn onboarding_text(store: &Store, who: &Who, zone: Tz) -> Result<String> {
     let today = day::Moment::new(zone).day;
     let step = replies_in(&store.history(who, &today)?);
     let compacted = is_compacted(store, who, &today)?;
-    Ok(prompt::onboarding_parts(Some(step), compacted).join("\n\n"))
+    Ok(prompt::onboarding_parts(Some(step), compacted, false).join("\n\n"))
 }
 
 /// How many of the newest messages of the day go to the model.

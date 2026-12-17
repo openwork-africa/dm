@@ -31,6 +31,10 @@ pub type Call<'a> = Pin<Box<dyn Future<Output = Result<String>> + 'a>>;
 
 pub trait Tool {
     fn spec(&self) -> &ToolSpec;
+    /// Whether the tool could be set up; one that could not is still offered, and calling it says why.
+    fn usable(&self) -> bool {
+        true
+    }
     /// The result the model reads; an error becomes a result too (`run`).
     fn call<'a>(&'a self, input: &'a Value) -> Call<'a>;
 }
@@ -100,6 +104,10 @@ impl Tool for Unavailable {
         &self.spec
     }
 
+    fn usable(&self) -> bool {
+        false
+    }
+
     fn call<'a>(&'a self, _: &'a Value) -> Call<'a> {
         Box::pin(async move { bail!("{}", self.why) })
     }
@@ -150,4 +158,25 @@ fn json_text(bytes: &[u8], what: &str) -> Result<String> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|_| anyhow::anyhow!("{what} did not answer with JSON"))?;
     Ok(value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_that_could_not_be_set_up_is_not_usable_and_a_builtin_is() {
+        let down = Unavailable::new("mail", anyhow::anyhow!("no run"));
+        assert!(!down.usable());
+        let home = tempfile::tempdir().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        let who = Who::new("dm", Some("sam")).unwrap();
+        let http = reqwest::Client::new();
+        let setup = Setup {
+            store: &store,
+            who: &who,
+            http: &http,
+        };
+        assert!(builtin::open("remember", &setup).unwrap().usable());
+    }
 }
